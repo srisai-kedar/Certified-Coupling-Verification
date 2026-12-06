@@ -90,12 +90,12 @@ def torsion_spring(name="shaft", c_s=40.0, d_s=0.02, w_unit="rad/s", tau_unit="N
     return c
 
 
-def inertia_load(name="load", J=2e-3, cv=1e-3, Tc=0.02, ws=0.5, Tload=0.0, w_unit="rad/s", tau_unit="N.m"):
+def inertia_load(name="load", J=2e-3, cv=1e-3, Tc=0.02, ws=0.5, Tload=0.0, w_unit="rad/s", tau_unit="N.m", w0=0.0):
     """Rotating load with viscous + smooth Coulomb friction. Port flange: input tau, output w."""
     c = Component(name, "inertia with viscous and Coulomb friction")
     c.params = [Param("J", J, "kg.m2"), Param("cv", cv, "N.m.s/rad"), Param("Tc", Tc, "N.m"),
                 Param("ws", ws, "rad/s"), Param("Tload", Tload, "N.m")]
-    c.states = [State("w", 0.0, "rad/s")]
+    c.states = [State("w", w0, "rad/s")]
     c.inputs = [IfVar("flange.tau", tau_unit)]
     w = c.X("w")
     P = c.P
@@ -223,4 +223,125 @@ def thermal_mass(name="housing", Cth=60.0, G=0.8, T_amb=293.15, T0=293.15, T_uni
     c.der = {"T": (c.U("heatPort.Q_flow") - c.P("G") * (c.X("T") - c.P("T_amb"))) / c.P("C")}
     c.outputs = [(IfVar("heatPort.T", T_unit), c.X("T"))]
     c.ports = [PortInfo("heatPort", "thermal", "heatPort.T", "heatPort.Q_flow")]
+    return c
+
+
+# --------------------------------------------------------------------------- week-2 additions
+def inertia_free(name="flywheel", J=5e-3, cv=2e-4, w0=300.0, w_unit="rad/s", tau_unit="N.m"):
+    """Flywheel with initial speed w0 and viscous loss. Port flange: input tau, output w."""
+    c = Component(name, "flywheel with initial speed")
+    c.params = [Param("J", J, "kg.m2"), Param("cv", cv, "N.m.s/rad")]
+    c.states = [State("w", w0, "rad/s")]
+    c.inputs = [IfVar("flange.tau", tau_unit)]
+    c.der = {"w": (c.U("flange.tau") - c.P("cv") * c.X("w")) / c.P("J")}
+    c.outputs = [(IfVar("flange.w", w_unit), c.X("w"))]
+    c.ports = [PortInfo("flange", "rotational", "flange.w", "flange.tau")]
+    return c
+
+
+def clutch(name="clutch", Tmax=1.5, ws=2.0, d=1e-3, t_on=0.08, t_w=0.02, w_unit="rad/s", tau_unit="N.m"):
+    """Smoothly engaging friction clutch. Ports a/b: input w, output tau (into the clutch).
+    tau = e(t)*Tmax*tanh((wa-wb)/ws) + d*(wa-wb); e(t) = smooth step at t_on (internal timer state)."""
+    c = Component(name, "engaging friction clutch")
+    c.params = [Param("Tmax", Tmax, "N.m"), Param("ws", ws, "rad/s"), Param("d", d, "N.m.s/rad"),
+                Param("t_on", t_on, "s"), Param("t_w", t_w, "s")]
+    c.states = [State("timer", 0.0, "s")]
+    c.inputs = [IfVar("flange_a.w", w_unit), IfVar("flange_b.w", w_unit)]
+    dw = c.U("flange_a.w") - c.U("flange_b.w")
+    e = 0.5 * (1 + sp.tanh((c.X("timer") - c.P("t_on")) / c.P("t_w")))
+    tau = e * c.P("Tmax") * sp.tanh(dw / c.P("ws")) + c.P("d") * dw
+    c.der = {"timer": sp.Integer(1)}
+    c.outputs = [(IfVar("flange_a.tau", tau_unit), tau), (IfVar("flange_b.tau", tau_unit), -tau)]
+    c.ports = [PortInfo("flange_a", "rotational", "flange_a.w", "flange_a.tau"),
+               PortInfo("flange_b", "rotational", "flange_b.w", "flange_b.tau")]
+    return c
+
+
+def trans_spring(name="rack", k=2e4, d=50.0, v_unit="m/s", f_unit="N"):
+    """Translational spring-damper. Ports a/b: input v, output f (force into the spring)."""
+    c = Component(name, "translational spring-damper")
+    c.params = [Param("k", k, "N/m"), Param("d", d, "N.s/m")]
+    c.states = [State("dx", 0.0, "m")]
+    c.inputs = [IfVar("flange_a.v", v_unit), IfVar("flange_b.v", v_unit)]
+    va, vb = c.U("flange_a.v"), c.U("flange_b.v")
+    f = c.P("k") * c.X("dx") + c.P("d") * (vb - va)
+    c.der = {"dx": vb - va}
+    c.outputs = [(IfVar("flange_a.f", f_unit), -f), (IfVar("flange_b.f", f_unit), f)]
+    c.ports = [PortInfo("flange_a", "translational", "flange_a.v", "flange_a.f"),
+               PortInfo("flange_b", "translational", "flange_b.v", "flange_b.f")]
+    return c
+
+
+def cap_bank(name="capbank", C=0.05, v0=48.0, Rl=500.0, i_unit="A", nports=1):
+    """Capacitor bank with leakage. Pin(s): input i (into bank), output v."""
+    c = Component(name, "capacitor bank")
+    c.params = [Param("C", C, "F"), Param("Rl", Rl, "Ohm")]
+    c.states = [State("v", v0, "V")]
+    names = ["pin"] if nports == 1 else ["pin_a", "pin_b"]
+    c.inputs = [IfVar(f"{n}.i", i_unit) for n in names]
+    c.der = {"v": (sum(c.U(f"{n}.i") for n in names) - c.X("v") / c.P("Rl")) / c.P("C")}
+    c.outputs = [(IfVar(f"{n}.v", "V"), c.X("v")) for n in names]
+    c.ports = [PortInfo(n, "electrical", f"{n}.v", f"{n}.i") for n in names]
+    return c
+
+
+def solenoid(name="solenoid", R=4.0, L1=0.02, xl=0.006, v_unit="m/s", f_unit="N"):
+    """Magnetic actuator: flux linkage psi, plunger travel x, L(x) = L1*exp(x/xl).
+    Pin: input v, output i = psi/L(x). Flange: input v (plunger velocity), output f = -F, F = i^2/2 dL/dx."""
+    c = Component(name, "solenoid actuator (electro-magneto-mechanical)")
+    c.params = [Param("R", R, "Ohm"), Param("L1", L1, "H"), Param("xl", xl, "m")]
+    c.states = [State("psi", 0.0, "1"), State("x", 0.0, "m")]
+    c.inputs = [IfVar("pin.v", "V"), IfVar("flange.v", v_unit)]
+    Lx = c.P("L1") * sp.exp(c.X("x") / c.P("xl"))
+    i = c.X("psi") / Lx
+    F = 0.5 * i ** 2 * Lx / c.P("xl")
+    c.der = {"psi": c.U("pin.v") - c.P("R") * i, "x": c.U("flange.v")}
+    c.outputs = [(IfVar("pin.i", "A"), i), (IfVar("flange.f", f_unit), -F)]
+    c.ports = [PortInfo("pin", "electrical", "pin.v", "pin.i"), PortInfo("flange", "translational", "flange.v", "flange.f")]
+    return c
+
+
+def resistor2(name="cable", R=0.2):
+    """Two-port resistor. Pins a/b: input v, output i (into the resistor). Direct feedthrough."""
+    c = Component(name, "series resistance (cable)")
+    c.params = [Param("R", R, "Ohm")]
+    c.inputs = [IfVar("pin_a.v", "V"), IfVar("pin_b.v", "V")]
+    i = (c.U("pin_a.v") - c.U("pin_b.v")) / c.P("R")
+    c.outputs = [(IfVar("pin_a.i", "A"), i), (IfVar("pin_b.i", "A"), -i)]
+    c.ports = [PortInfo("pin_a", "electrical", "pin_a.v", "pin_a.i"), PortInfo("pin_b", "electrical", "pin_b.v", "pin_b.i")]
+    return c
+
+
+def resistor_load(name="rload", R=5.0, i_unit="A"):
+    """Load resistor. Pin: input i (into resistor), output v = R*i (feedthrough)."""
+    c = Component(name, "load resistor")
+    c.params = [Param("R", R, "Ohm")]
+    c.inputs = [IfVar("pin.i", i_unit)]
+    c.outputs = [(IfVar("pin.v", "V"), c.P("R") * c.U("pin.i"))]
+    c.ports = [PortInfo("pin", "electrical", "pin.v", "pin.i")]
+    return c
+
+
+def thermal_node(name="winding", Cth=1.0, G=0.0, T_amb=293.15, T0=293.15, T_unit="K", nports=2):
+    """Thermal mass with n heat ports (input Q_flow, output T) and optional loss to ambient."""
+    c = Component(name, f"thermal mass with {nports} heat ports")
+    c.params = [Param("C", Cth, "J/K"), Param("G", G, "W/K"), Param("T_amb", T_amb, "K")]
+    c.states = [State("T", T0, "K")]
+    names = ["port_a", "port_b", "port_c"][:nports]
+    c.inputs = [IfVar(f"{n}.Q_flow", "W") for n in names]
+    c.der = {"T": (sum(c.U(f"{n}.Q_flow") for n in names) - c.P("G") * (c.X("T") - c.P("T_amb"))) / c.P("C")}
+    c.outputs = [(IfVar(f"{n}.T", T_unit), c.X("T")) for n in names]
+    c.ports = [PortInfo(n, "thermal", f"{n}.T", f"{n}.Q_flow") for n in names]
+    return c
+
+
+def heat_conductor(name="conductor", G=0.5, T_unit="K"):
+    """Thermal conductance. Ports a/b: input T, output Q_flow (into the conductor). Feedthrough."""
+    c = Component(name, "thermal conductor")
+    c.params = [Param("G", G, "W/K")]
+    c.inputs = [IfVar("port_a.T", T_unit), IfVar("port_b.T", T_unit)]
+    q = c.P("G") * (c.U("port_a.T") - c.U("port_b.T"))
+    c.outputs = [(IfVar("port_a.Q_flow", "W"), q), (IfVar("port_b.Q_flow", "W"), -q)]
+    c.ports = [PortInfo("port_a", "thermal", "port_a.T", "port_a.Q_flow"),
+               PortInfo("port_b", "thermal", "port_b.T", "port_b.Q_flow")]
     return c

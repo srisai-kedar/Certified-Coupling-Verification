@@ -49,6 +49,14 @@ def linearize_unit(unit_, meta, x=None, u_raw=None, t=0.0) -> LinUnit:
     yf = np.array([meta.si[f"{unit_.inst}.{n}"].factor for n in unit_.outputs])
     A, B = np.zeros((nx, nx)), np.zeros((nx, nu))
     C, D = np.zeros((ny, nx)), np.zeros((ny, nu))
+    if not getattr(unit_.md.modelExchange, "providesDirectionalDerivative", False):
+        A, B, C, D = _fd_jac(m, unit_, xvr, nx, nu, ny, x, u_raw)
+        m.terminate(); m.freeInstance()
+        if nu:
+            B = B / uf[None, :]; D = D / uf[None, :]
+        if ny:
+            C = C * yf[:, None]; D = D * yf[:, None]
+        return LinUnit(A, B, C, D, xnames, list(unit_.inputs), list(unit_.outputs))
     for j in range(nx):
         if nx:
             A[:, j] = m.getDirectionalDerivative(dvr, [xvr[j]], [1.0])
@@ -69,6 +77,41 @@ def linearize_unit(unit_, meta, x=None, u_raw=None, t=0.0) -> LinUnit:
         C = C * yf[:, None]
         D = D * yf[:, None]
     return LinUnit(A, B, C, D, xnames, list(unit_.inputs), list(unit_.outputs))
+
+
+def _fd_jac(m, unit_, xvr, nx, nu, ny, x, u_raw):
+    """Central finite differences through the ME interface (for FMUs without directional derivatives)."""
+    x0 = np.array(m.getReal(xvr)) if nx else np.zeros(0)
+    if x is not None and nx:
+        x0 = np.array(x, dtype=float)
+    u0 = np.array(u_raw if u_raw is not None else unit_.start_in, dtype=float)
+
+    def f(xv, uv):
+        if nx:
+            m.setContinuousStates((ctypes.c_double * nx)(*xv), nx)
+        if nu:
+            m.setReal(unit_.vr_in, list(uv))
+        dx = np.zeros(nx)
+        if nx:
+            buf = (ctypes.c_double * nx)()
+            m.getDerivatives(buf, nx)
+            dx = np.array(buf[:])
+        y = np.array(m.getReal(unit_.vr_out)) if ny else np.zeros(0)
+        return dx, y
+
+    A, B, C, D = np.zeros((nx, nx)), np.zeros((nx, nu)), np.zeros((ny, nx)), np.zeros((ny, nu))
+    for j in range(nx):
+        h = 1e-6 * max(1.0, abs(x0[j]))
+        xp, xm = x0.copy(), x0.copy(); xp[j] += h; xm[j] -= h
+        (fp, yp), (fm, ym) = f(xp, u0), f(xm, u0)
+        A[:, j], C[:, j] = (fp - fm) / (2 * h), (yp - ym) / (2 * h)
+    for j in range(nu):
+        h = 1e-6 * max(1.0, abs(u0[j]))
+        up, um = u0.copy(), u0.copy(); up[j] += h; um[j] -= h
+        (fp, yp), (fm, ym) = f(x0, up), f(x0, um)
+        B[:, j], D[:, j] = (fp - fm) / (2 * h), (yp - ym) / (2 * h)
+    f(x0, u0)
+    return A, B, C, D
 
 
 def feedthrough_jacobians(units, meta, states=None, inputs=None):

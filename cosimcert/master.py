@@ -22,7 +22,11 @@ CACHE = os.environ.get("COSIMCERT_CACHE", "/home/claude/cosimcert/_fmu_cache")
 
 
 def fmu_for(component, h_int=1e-4) -> str:
-    """Build (or fetch from cache) the FMU of a component; keyed by generated source."""
+    """Build (or fetch from cache) the FMU of a component; keyed by generated source.
+    With COSIMCERT_BACKEND=om the OpenModelica-exported FMU of the component type is returned instead."""
+    if os.environ.get("COSIMCERT_BACKEND") == "om":
+        from .modelica import om_fmu
+        return om_fmu(component)
     key = hashlib.md5((generate_c(component, h_int) + component.name).encode()).hexdigest()[:16]
     d = os.path.join(CACHE, key)
     path = os.path.join(d, component.ident + ".fmu")
@@ -34,9 +38,10 @@ def fmu_for(component, h_int=1e-4) -> str:
 class Unit_:
     """A loaded FMU (description + extracted dir), reusable across runs."""
 
-    def __init__(self, path, inst):
+    def __init__(self, path, inst, params=None):
         self.path = path
         self.inst = inst
+        self.params = params or {}
         self.md = read_model_description(path)
         key = hashlib.md5(open(path, "rb").read()).hexdigest()[:12]
         self.dir = os.path.join(CACHE, "_x", key)
@@ -64,12 +69,19 @@ class Unit_:
             self.slave.instantiate()
         else:
             self.slave.reset()
+        self._apply_params(self.slave)
         return self.slave
+
+    def _apply_params(self, inst):
+        for name, val in self.params.items():
+            if name in self.vars:
+                inst.setReal([self.vars[name].valueReference], [float(val)])
 
     def new_model(self):
         m = FMU2Model(guid=self.md.guid, unzipDirectory=self.dir,
                       modelIdentifier=self.md.modelExchange.modelIdentifier, instanceName=self.inst + "_me")
         m.instantiate()
+        self._apply_params(m)
         return m
 
 
@@ -197,5 +209,9 @@ class CoSim:
 
 
 def load_system(system, h_int=1e-4) -> CoSim:
-    fmus = {k: fmu_for(c, h_int) for k, c in system.comps.items()}
+    if os.environ.get("COSIMCERT_BACKEND") == "om":
+        from .modelica import om_params
+        fmus = {k: Unit_(fmu_for(c), k, om_params(c)) for k, c in system.comps.items()}
+    else:
+        fmus = {k: fmu_for(c, h_int) for k, c in system.comps.items()}
     return CoSim(fmus, system.conns)

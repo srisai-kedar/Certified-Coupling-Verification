@@ -150,3 +150,172 @@ def hydraulic_line(rng=None):
 
 
 ALL = [servo_gear, servo_thermal, battery_buck_motor, motor_pump, hydraulic_cylinder, battery_motor, hydraulic_line]
+
+
+# =========================================================================== week-2 topologies
+def solenoid_actuator(rng=None):
+    r = rng or np.random.default_rng(10)
+    comps = {"capbank": L.cap_bank("capbank", C=r.uniform(0.02, 0.04), v0=r.uniform(20, 28), i_unit="mA"),
+             "solenoid": L.solenoid("solenoid", R=r.uniform(5, 7), L1=0.01, xl=0.01),
+             "plunger": L.mass_spring("plunger", m=0.02, k=r.uniform(1500, 2500), d=5.0, v_unit="mm/s")}
+    conns = (_bond(comps, "capbank.pin.v", "solenoid.pin.v", "solenoid.pin.i", "capbank.pin.i", 1.0, -1.0)
+             + _bond(comps, "plunger.flange.v", "solenoid.flange.v", "solenoid.flange.f", "plunger.flange.f", 1.0, -1.0))
+    desc = ("A charged capacitor bank discharges into a solenoid whose magnetic force pulls a spring-loaded plunger. "
+            "Couple capbank, solenoid and plunger FMUs (direct connections, no converters).")
+    return System("solenoid_actuator", "electro-magneto-mechanical", desc, comps, conns, H_nom=5e-5, stop_time=0.15,
+                  observables=["plunger.flange.v", "solenoid.pin.i"])
+
+
+def hydraulic_motor_drive(rng=None, D_cc=5.0):
+    r = rng or np.random.default_rng(11)
+    D = D_cc * 1e-6 / TWO_PI
+    comps = {"supply": L.pressure_source("supply", p0=r.uniform(35e5, 45e5), Rs=5e7, p_unit="bar", q_unit="l/min"),
+             "line": L.pipe("line", Rl=5e7, Lp=r.uniform(2, 4)),
+             "vol": L.volume("vol", V=2e-3, p_unit="bar", q_unit="l/min", nports=2),
+             "load": L.inertia_load("load", J=r.uniform(5e-3, 1e-2), cv=1e-3, Tload=r.uniform(0.5, 1.5), w_unit="rpm")}
+    conns = (_bond(comps, "supply.port.p", "line.port_a.p", "line.port_a.q", "supply.port.q", 1.0, -1.0)
+             + _bond(comps, "vol.port_a.p", "line.port_b.p", "line.port_b.q", "vol.port_a.q", 1.0, -1.0)
+             + _bond(comps, "vol.port_b.p", "load.flange.tau", "load.flange.w", "vol.port_b.q", D, -D))
+    desc = (f"A pressure supply feeds a hydraulic line and a volume that drives a fixed-displacement hydraulic motor of "
+            f"{D_cc:g} cm^3/rev (ideal, not an FMU) turning an inertia load. Couple supply, line, vol and load FMUs.")
+    facts = {"bond:vol.port_b|load.flange": {"kind": "gyrator", "through_per_across": D, "text": f"motor displacement {D_cc:g} cm^3/rev"}}
+    return System("hydraulic_motor_drive", "hydraulic-mechanical", desc, comps, conns, H_nom=1e-4, stop_time=0.5,
+                  observables=["load.flange.w", "vol.port_a.p"], facts=facts)
+
+
+def clutch_driveline(rng=None):
+    r = rng or np.random.default_rng(12)
+    comps = {"motor": L.dc_motor("motor", w_unit="rpm", V0=r.uniform(20, 26)),
+             "clutch": L.clutch("clutch", Tmax=r.uniform(0.3, 0.6), t_on=r.uniform(0.06, 0.12)),
+             "load": L.inertia_load("load", J=r.uniform(1e-4, 3e-4), Tload=r.uniform(0.02, 0.08))}
+    conns = (_bond(comps, "motor.flange.w", "clutch.flange_a.w", "clutch.flange_a.tau", "motor.flange.tau", 1.0, -1.0)
+             + _bond(comps, "load.flange.w", "clutch.flange_b.w", "clutch.flange_b.tau", "load.flange.tau", 1.0, -1.0))
+    desc = ("A DC motor spins up and a friction clutch then engages a load inertia (direct drive). "
+            "Couple motor, clutch and load FMUs.")
+    return System("clutch_driveline", "electro-mechanical (engagement)", desc, comps, conns, H_nom=1e-4, stop_time=0.4,
+                  observables=["load.flange.w", "motor.flange.w"])
+
+
+def flywheel_generator(rng=None):
+    r = rng or np.random.default_rng(13)
+    comps = {"flywheel": L.inertia_free("flywheel", J=r.uniform(3e-3, 6e-3), w0=r.uniform(250, 350), w_unit="rpm"),
+             "shaft": L.torsion_spring("shaft", c_s=r.uniform(20, 40), d_s=0.01),
+             "gen": L.dc_motor_e("gen", k=0.05, R=0.5),
+             "rload": L.resistor_load("rload", R=r.uniform(2, 6))}
+    conns = (_bond(comps, "flywheel.flange.w", "shaft.flange_a.w", "shaft.flange_a.tau", "flywheel.flange.tau", 1.0, -1.0)
+             + _bond(comps, "gen.flange.w", "shaft.flange_b.w", "shaft.flange_b.tau", "gen.flange.tau", 1.0, -1.0)
+             + _bond(comps, "rload.pin.v", "gen.pin.v", "gen.pin.i", "rload.pin.i", 1.0, -1.0))
+    desc = ("A spinning flywheel drives a DC machine working as a generator through a compliant shaft; the generator "
+            "feeds a load resistor. Couple flywheel, shaft, gen and rload FMUs.")
+    return System("flywheel_generator", "mechanical-electrical (generating)", desc, comps, conns, H_nom=1e-4,
+                  stop_time=0.4, observables=["flywheel.flange.w", "rload.pin.v"])
+
+
+def electro_thermal_chain(rng=None):
+    r = rng or np.random.default_rng(14)
+    comps = {"motor": L.dc_motor("motor", thermal=True, T_unit="K", V0=r.uniform(20, 26)),
+             "shaft": L.torsion_spring("shaft", c_s=r.uniform(4, 8), d_s=0.004),
+             "load": L.inertia_load("load", J=r.uniform(2e-4, 4e-4), Tload=r.uniform(0.25, 0.4)),
+             "winding": L.thermal_node("winding", Cth=r.uniform(0.5, 1.0), T_unit="degC", nports=2),
+             "conductor": L.heat_conductor("conductor", G=r.uniform(1.0, 3.0), T_unit="K"),
+             "housing": L.thermal_node("housing", Cth=r.uniform(5, 10), G=0.1, T_unit="degC", nports=1)}
+    conns = (_bond(comps, "motor.flange.w", "shaft.flange_a.w", "shaft.flange_a.tau", "motor.flange.tau", 1.0, -1.0)
+             + _bond(comps, "load.flange.w", "shaft.flange_b.w", "shaft.flange_b.tau", "load.flange.tau", 1.0, -1.0)
+             + _bond(comps, "winding.port_a.T", "motor.heatPort.T", "motor.heatPort.Q_flow", "winding.port_a.Q_flow", 1.0, -1.0)
+             + _bond(comps, "winding.port_b.T", "conductor.port_a.T", "conductor.port_a.Q_flow", "winding.port_b.Q_flow", 1.0, -1.0)
+             + _bond(comps, "housing.port_a.T", "conductor.port_b.T", "conductor.port_b.Q_flow", "housing.port_a.Q_flow", 1.0, -1.0))
+    desc = ("A loaded DC motor heats its winding; heat flows from the winding through a thermal conductance into the "
+            "housing, which loses heat to ambient. Winding resistance rises with temperature. Couple motor, shaft, load, "
+            "winding, conductor and housing FMUs.")
+    return System("electro_thermal_chain", "electro-thermo-mechanical", desc, comps, conns, H_nom=2e-4, stop_time=0.6,
+                  observables=["load.flange.w", "winding.port_a.T"])
+
+
+def dc_microgrid(rng=None):
+    r = rng or np.random.default_rng(15)
+    comps = {"battery": L.battery("battery", ncell=4, soc0=r.uniform(0.6, 0.9)),
+             "cable": L.resistor2("cable", R=r.uniform(0.4, 0.8)),
+             "capbank": L.cap_bank("capbank", C=r.uniform(0.01, 0.02), v0=0.0, Rl=1e3, nports=2),
+             "motor": L.dc_motor_e("motor", w_unit="rpm", R=r.uniform(0.5, 0.9), k=0.06),
+             "shaft": L.torsion_spring("shaft", c_s=r.uniform(15, 30), d_s=0.01, tau_unit="N.mm"),
+             "load": L.inertia_free("load", J=r.uniform(1e-3, 2e-3), cv=1e-4, w0=0.0)}
+    conns = (_bond(comps, "battery.pin.v", "cable.pin_a.v", "cable.pin_a.i", "battery.pin.i", 1.0, -1.0)
+             + _bond(comps, "capbank.pin_a.v", "cable.pin_b.v", "cable.pin_b.i", "capbank.pin_a.i", 1.0, -1.0)
+             + _bond(comps, "capbank.pin_b.v", "motor.pin.v", "motor.pin.i", "capbank.pin_b.i", 1.0, -1.0)
+             + _bond(comps, "motor.flange.w", "shaft.flange_a.w", "shaft.flange_a.tau", "motor.flange.tau", 1.0, -1.0)
+             + _bond(comps, "load.flange.w", "shaft.flange_b.w", "shaft.flange_b.tau", "load.flange.tau", 1.0, -1.0))
+    return System("dc_microgrid", "electrochemical-electrical-mechanical", (
+        "A battery charges a DC-link capacitor bank through a cable resistance; the DC link supplies a motor that "
+        "accelerates a flywheel load through a compliant shaft. Couple battery, cable, capbank, motor, shaft and load FMUs."), comps, conns,
+        H_nom=1e-4, stop_time=0.4, observables=["load.flange.w", "capbank.pin_a.v"])
+
+
+def rack_pinion(rng=None, r_mm=10.0):
+    r = rng or np.random.default_rng(16)
+    rp = r_mm * 1e-3
+    comps = {"motor": L.dc_motor("motor", w_unit="rpm", V0=r.uniform(20, 26)),
+             "rack": L.trans_spring("rack", k=r.uniform(1e4, 3e4), d=40.0, v_unit="mm/s"),
+             "slide": L.mass_spring("slide", m=r.uniform(1.0, 2.0), k=r.uniform(50, 150), d=r.uniform(20, 40), v_unit="mm/s")}
+    conns = (_bond(comps, "motor.flange.w", "rack.flange_a.v", "rack.flange_a.f", "motor.flange.tau", rp, -rp)
+             + _bond(comps, "slide.flange.v", "rack.flange_b.v", "rack.flange_b.f", "slide.flange.f", 1.0, -1.0))
+    desc = (f"A DC motor drives a slide through a rack and pinion (pinion radius {r_mm:g} mm, ideal, not an FMU); the "
+            "rack is compliant. Couple motor, rack and slide FMUs.")
+    facts = {"bond:motor.flange|rack.flange_a": {"kind": "transformer", "across_ratio": rp, "text": f"pinion radius {r_mm:g} mm"}}
+    return System("rack_pinion", "electro-rotational-translational", desc, comps, conns, H_nom=1e-4, stop_time=0.5,
+                  observables=["slide.flange.v", "motor.flange.w"], facts=facts)
+
+
+def hydrostatic_transmission(rng=None, D1_cc=2.0, D2_cc=4.0):
+    r = rng or np.random.default_rng(17)
+    D1, D2 = D1_cc * 1e-6 / TWO_PI, D2_cc * 1e-6 / TWO_PI
+    comps = {"motor": L.dc_motor("motor", w_unit="rpm", V0=r.uniform(22, 26)),
+             "vol1": L.volume("vol1", V=1.5e-3, p_unit="bar", q_unit="l/min", nports=2, Gl=1e-12),
+             "line": L.pipe("line", Rl=1e8, Lp=r.uniform(1, 3)),
+             "vol2": L.volume("vol2", V=1.5e-3, p_unit="bar", q_unit="l/min", nports=2, Gl=1e-12),
+             "load": L.inertia_load("load", J=r.uniform(2e-3, 4e-3), cv=2e-3, Tload=r.uniform(0.1, 0.3), w_unit="rpm")}
+    conns = (_bond(comps, "motor.flange.w", "vol1.port_a.q", "vol1.port_a.p", "motor.flange.tau", D1, -D1)
+             + _bond(comps, "vol1.port_b.p", "line.port_a.p", "line.port_a.q", "vol1.port_b.q", 1.0, -1.0)
+             + _bond(comps, "vol2.port_a.p", "line.port_b.p", "line.port_b.q", "vol2.port_a.q", 1.0, -1.0)
+             + _bond(comps, "vol2.port_b.p", "load.flange.tau", "load.flange.w", "vol2.port_b.q", D2, -D2))
+    desc = (f"Hydrostatic transmission: a DC motor drives a pump of {D1_cc:g} cm^3/rev; the oil passes a volume, a line "
+            f"and a second volume to a hydraulic motor of {D2_cc:g} cm^3/rev that turns the load. Pump and motor are ideal "
+            "and not FMUs. Couple motor, vol1, line, vol2 and load FMUs.")
+    facts = {"bond:motor.flange|vol1.port_a": {"kind": "gyrator", "through_per_across": D1, "text": f"pump {D1_cc:g} cm^3/rev"},
+             "bond:vol2.port_b|load.flange": {"kind": "gyrator", "through_per_across": D2, "text": f"motor {D2_cc:g} cm^3/rev"}}
+    return System("hydrostatic_transmission", "electro-hydro-mechanical", desc, comps, conns, H_nom=5e-5, stop_time=0.5,
+                  observables=["load.flange.w", "vol2.port_a.p"], facts=facts)
+
+
+def two_stage_gear(rng=None, n1=4.0, n2=3.0):
+    r = rng or np.random.default_rng(18)
+    comps = {"motor": L.dc_motor("motor", w_unit="rpm", V0=r.uniform(20, 28)),
+             "shaft": L.torsion_spring("shaft", c_s=r.uniform(5, 10), d_s=0.005),
+             "load": L.inertia_load("load", J=r.uniform(1e-2, 2e-2), Tload=r.uniform(0.2, 0.6), tau_unit="N.mm")}
+    conns = (_bond(comps, "motor.flange.w", "shaft.flange_a.w", "shaft.flange_a.tau", "motor.flange.tau", 1 / n1, -1 / n1)
+             + _bond(comps, "load.flange.w", "shaft.flange_b.w", "shaft.flange_b.tau", "load.flange.tau", n2, -n2))
+    desc = (f"A DC motor drives a load through a first gear stage {n1:g}:1 (the intermediate shaft is {n1:g} times slower "
+            f"than the motor), a compliant intermediate shaft, and a second stage {n2:g}:1 (the load is {n2:g} times slower "
+            "than the intermediate shaft). Gears are ideal and not FMUs. Couple motor, shaft and load FMUs.")
+    facts = {"bond:motor.flange|shaft.flange_a": {"kind": "transformer", "across_ratio": 1 / n1, "text": f"first stage {n1:g}:1"},
+             "bond:load.flange|shaft.flange_b": {"kind": "transformer", "across_ratio": n2, "text": f"second stage {n2:g}:1"}}
+    return System("two_stage_gear", "electro-mechanical (two transformers)", desc, comps, conns, H_nom=2e-4, stop_time=0.6,
+                  observables=["load.flange.w", "motor.flange.w"], facts=facts)
+
+
+def flywheel_clutch(rng=None):
+    r = rng or np.random.default_rng(19)
+    comps = {"flywheel": L.inertia_free("flywheel", J=r.uniform(4e-3, 8e-3), w0=r.uniform(200, 300)),
+             "clutch": L.clutch("clutch", Tmax=r.uniform(0.8, 1.5), t_on=r.uniform(0.03, 0.06), w_unit="rpm"),
+             "load": L.inertia_load("load", J=r.uniform(2e-3, 4e-3), Tload=r.uniform(0.05, 0.15), w_unit="rpm")}
+    conns = (_bond(comps, "flywheel.flange.w", "clutch.flange_a.w", "clutch.flange_a.tau", "flywheel.flange.tau", 1.0, -1.0)
+             + _bond(comps, "load.flange.w", "clutch.flange_b.w", "clutch.flange_b.tau", "load.flange.tau", 1.0, -1.0))
+    return System("flywheel_clutch", "mechanical (dissipative engagement)", (
+        "A spinning flywheel is coupled to a load at rest by an engaging friction clutch. Couple flywheel, clutch and "
+        "load FMUs (direct connections)."), comps, conns, H_nom=1e-4, stop_time=0.4,
+        observables=["load.flange.w", "flywheel.flange.w"])
+
+
+ALL_W1 = list(ALL)
+ALL_W2 = [solenoid_actuator, hydraulic_motor_drive, clutch_driveline, flywheel_generator, electro_thermal_chain,
+          dc_microgrid, rack_pinion, hydrostatic_transmission, two_stage_gear, flywheel_clutch]
+ALL = ALL_W1 + ALL_W2

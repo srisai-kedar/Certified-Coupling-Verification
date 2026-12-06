@@ -104,7 +104,10 @@ class Meta:
                     exp = {n: getattr(b, n) for n in ("kg", "m", "s", "A", "K", "mol", "cd", "rad")}
                     self.si[ref] = unit_from_fmi(un, exp, b.factor, b.offset)
                 else:
-                    self.si[ref] = Unit(un or "1", (0,) * 8)
+                    from .units import UNITS
+                    self.si[ref] = UNITS.get(un or "1", Unit(un or "1", (0,) * 8))
+                    if un and un in UNITS:
+                        self.unit_fallbacks = getattr(self, "unit_fallbacks", set()) | {un}
             for out, deps in u.feedthrough.items():
                 self.ft[f"{k}.{out}"] = [f"{k}.{d}" for d in deps]
         self.ports = self._infer_ports()

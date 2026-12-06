@@ -57,6 +57,8 @@ _add("N.m/rad", _e(kg=1, m=2, s=-2, rad=-1))
 _add("N.m.s/rad", _e(kg=1, m=2, s=-1, rad=-1))
 # translational
 _add("m", _e(m=1))
+_add("m/rad", _e(m=1, rad=-1))
+_add("mm", _e(m=1), 1e-3)
 _add("m/s", _e(m=1, s=-1))
 _add("mm/s", _e(m=1, s=-1), 1e-3)
 _add("N", _e(kg=1, m=1, s=-2))
