@@ -1,0 +1,6 @@
+_fmu_cache/
+__pycache__/
+.pytest_cache/
+*.pyc
+results/llm/
+.env
