@@ -24,12 +24,17 @@ from .runtime import bond_residuals, richardson, step_doubling_error
 def nrmse(tr, ref_t, ref, observables):
     if tr.diverged:
         return math.inf
+    # compare on the common window: a run whose last communication point falls a fraction of a step
+    # short of T (T/H not an integer) is compared up to its last point
+    if tr.t[-1] < ref_t[-1] - tr.H - 1e-12:
+        return math.inf
+    m = ref_t <= tr.t[-1] + 1e-12
     e = 0.0
     for o in observables:
-        y = np.interp(ref_t, tr.t, tr.y[o]) if tr.t[-1] >= ref_t[-1] - 1e-12 else None
-        if y is None or not np.all(np.isfinite(y)):
+        y = np.interp(ref_t[m], tr.t, tr.y[o])
+        if not np.all(np.isfinite(y)):
             return math.inf
-        e = max(e, float(np.sqrt(np.mean((y - ref[o]) ** 2)) / (np.ptp(ref[o]) + 1e-12)))
+        e = max(e, float(np.sqrt(np.mean((y - ref[o][m]) ** 2)) / (np.ptp(ref[o]) + 1e-12)))
     return e
 
 
@@ -129,9 +134,13 @@ def run_instance(fn_name, seed, out_dir):
                 key = json.dumps([(c.src, c.dst, round(c.gain, 12)) for c in conns])
                 if key not in hstar_cache:
                     t1 = time.time()
-                    comps = linearize_system(cs, meta, conns, H_probe=min(1e-4, sysm.H_nom),
-                                             checkpoints=(0.0, sysm.stop_time / 2, sysm.stop_time))
-                    hstar_cache[key] = (min(c.H_star() for c in comps), time.time() - t1)
+                    try:
+                        comps = linearize_system(cs, meta, conns, H_probe=min(1e-4, sysm.H_nom),
+                                                 checkpoints=(0.0, sysm.stop_time / 2, sysm.stop_time))
+                        hs = min(c.H_star() for c in comps)
+                    except (np.linalg.LinAlgError, ValueError):
+                        hs = 0.0  # linearisation failed (non-finite pilot): no certificate
+                    hstar_cache[key] = (hs, time.time() - t1)
                 r["H_star"], r["t_cert"] = hstar_cache[key]
             else:
                 r["H_star"] = None

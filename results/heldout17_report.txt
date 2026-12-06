@@ -1,0 +1,28 @@
+records 1760 (test split 1760), tuned theta (B5/B8) = 0.04224
+test: 1522 wrong (structural or behavioural), 238 correct couplings with acceptable accuracy; 65 structural faults are behaviourally benign (<5% NRMSE)
+method                                       recall     false alarms   correct energy_ne missing_p scale_err sign_flip step_too_ unit_offs wrong_tar
+Ours (full cascade)                 99.9% [99.5,100.0]   5.9% [ 3.5,  9.6]       0/2   131/131   216/216   432/432   432/432   100/100     16/16   193/193
+  v1: H* as hard rejection          99.9% [99.5,100.0]  11.3% [ 7.9, 16.0]       0/2   131/131   216/216   432/432   432/432   100/100     16/16   193/193
+  - spec layer (energy-only)        94.3% [93.0, 95.3]   5.9% [ 3.5,  9.6]       0/2    46/131   216/216   432/432   432/432   100/100     16/16   193/193
+  - runtime stage (static + H*)     99.7% [99.3, 99.9]   7.6% [ 4.8, 11.6]       0/2   131/131   216/216   432/432   432/432    98/100     16/16   193/193
+  static certificates only          93.3% [91.9, 94.4]   0.0% [ 0.0,  1.6]       0/2   131/131   216/216   432/432   432/432     0/100     16/16   193/193
+  runtime only (Richardson)         87.3% [85.5, 88.8]   5.9% [ 3.5,  9.6]       0/2    46/131   170/216   421/432   416/432   100/100      8/16   167/193
+B1 FMI/SSP importer check           39.5% [37.1, 42.0]  29.4% [24.0, 35.5]       0/2    38/131    68/216   136/432   136/432    30/100      0/16   193/193
+B2 execution-only                   21.2% [19.2, 23.3]   0.0% [ 0.0,  1.6]       0/2    25/131     0/216    93/432   114/432    57/100      8/16    26/193
+B4 power-ratio invariant (1%)       65.1% [62.7, 67.5]   0.0% [ 0.0,  1.6]       0/2    22/131    75/216   403/432   400/432    57/100      8/16    26/193
+B5 energy residual, tuned theta     86.5% [84.7, 88.1]   2.9% [ 1.4,  5.9]       0/2    42/131   170/216   421/432   416/432    93/100      8/16   166/193
+B8 Phase-1 cascade                  96.0% [94.9, 96.9]  37.0% [31.1, 43.3]       0/2    81/131   216/216   432/432   432/432    99/100      8/16   193/193
+B9 step-doubling error only         28.8% [26.6, 31.1]   5.9% [ 3.5,  9.6]       0/2    37/131     3/216   113/432   146/432   100/100      8/16    31/193
+
+Exact McNemar (paired, wrong couplings, test split): ours vs baseline
+  B1 FMI/SSP importer check          ours-only  919  baseline-only    0  p = 4.51e-277
+  B2 execution-only                  ours-only 1197  baseline-only    0  p = 0.00e+00
+  B4 power-ratio invariant (1%)      ours-only  529  baseline-only    0  p = 1.14e-159
+  B5 energy residual, tuned theta    ours-only  204  baseline-only    0  p = 7.78e-62
+  B8 Phase-1 cascade                 ours-only   59  baseline-only    0  p = 3.47e-18
+  B9 step-doubling error only        ours-only 1082  baseline-only    0  p = 0.00e+00
+
+R_struct: accurate correct couplings max 3.79e-02 (n=238); energy-neutral faults median 6.92e-05 max inf; finite structural faults median 2.00 min 0.00e+00
+H* certificate vs divergence/blow-up: TP 57 FP 59 FN 0 TN 224
+cost: certificate (pilot + linearisation + H*) median 0.42s; runs at H and H/2 median 0.97s
+records excluded because the pipeline raised an error: 1

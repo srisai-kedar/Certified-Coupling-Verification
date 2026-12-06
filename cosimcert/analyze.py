@@ -31,10 +31,16 @@ def fnum(x):
 
 
 def load(path):
+    """path may join several result folders with '+'."""
+    return [r for r in load_all_raw(path) if "error" not in r]
+
+
+def load_all_raw(path):
     R = []
-    for f in sorted(g for g in glob.glob(f"{path}/*.json") if not g.endswith("summary.json")):
-        R += json.load(open(f))
-    return [r for r in R if "error" not in r]
+    for p in path.split("+"):
+        for f in sorted(g for g in glob.glob(f"{p}/*.json") if not g.endswith("summary.json")):
+            R += json.load(open(f))
+    return R
 
 
 def methods(theta, theta_p1):
@@ -53,11 +59,14 @@ def methods(theta, theta_p1):
 
     ex = lambda r: bool(r.get("exec_fail"))
     M = {
-        "Ours (full cascade)": lambda r: static_any(r) or hstar(r) or ex(r) or rt_struct(r) or rt_acc(r),
-        "  - spec layer (energy-only)": lambda r: static_any(r, ("units", "loops", "power")) or hstar(r) or ex(r)
+        # v2 (decided on W2 dev data): H* is advisory -- it predicts divergence before any run and drives the
+        # LLM feedback, but acceptance is decided by the runtime stage (H* is linear and over-conservative for
+        # saturating couplings such as clutches).
+        "Ours (full cascade)": lambda r: static_any(r) or ex(r) or rt_struct(r) or rt_acc(r),
+        "  v1: H* as hard rejection": lambda r: static_any(r) or hstar(r) or ex(r) or rt_struct(r) or rt_acc(r),
+        "  - spec layer (energy-only)": lambda r: static_any(r, ("units", "loops", "power")) or ex(r)
         or rt_struct(r) or rt_acc(r),
-        "  - runtime stage": lambda r: static_any(r) or hstar(r),
-        "  - step certificate H*": lambda r: static_any(r) or ex(r) or rt_struct(r) or rt_acc(r),
+        "  - runtime stage (static + H*)": lambda r: static_any(r) or hstar(r),
         "  static certificates only": lambda r: static_any(r),
         "  runtime only (Richardson)": lambda r: ex(r) or rt_struct(r) or rt_acc(r),
         "B1 FMI/SSP importer check": lambda r: bool(r["B1"]),
@@ -153,8 +162,11 @@ def main(path, calib_path=None):
     trn = [fnum(r.get("t_runs")) for r in R if r.get("t_runs") is not None]
     print(f"cost: certificate (pilot + linearisation + H*) median {np.median(tc):.2f}s; runs at H and H/2 median "
           f"{np.median(trn):.2f}s")
-    out.update({"rows": rows, "mcnemar": mc, "hstar_confusion": [tp, fp, fn_, tn]})
-    json.dump(out, open(f"{path}/summary.json", "w"), default=str, indent=1)
+    errs = sum(1 for r in load_all_raw(path) if "error" in r)
+    print(f"records excluded because the pipeline raised an error: {errs}")
+    out.update({"rows": rows, "mcnemar": mc, "hstar_confusion": [tp, fp, fn_, tn], "errors": errs})
+    json.dump(out, open(f"{path.split('+')[0]}/summary{'_combined' if '+' in path else ''}.json", "w"),
+              default=str, indent=1)
     return out
 
 

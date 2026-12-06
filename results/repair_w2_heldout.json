@@ -1,0 +1,25 @@
+{
+ "sign_flip": {
+  "repaired_ok": 240,
+  "identical_to_truth": 240
+ },
+ "scale_error": {
+  "repaired_ok": 240,
+  "identical_to_truth": 240
+ },
+ "missing_path": {
+  "repaired_ok": 120,
+  "identical_to_truth": 120
+ },
+ "energy_neutral": {
+  "repaired_ok": 74,
+  "identical_to_truth": 74
+ },
+ "wrong_target": {
+  "abstain": 103
+ },
+ "unit_offset": {
+  "repaired_ok": 12,
+  "identical_to_truth": 12
+ }
+}

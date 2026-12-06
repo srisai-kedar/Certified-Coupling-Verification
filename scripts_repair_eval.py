@@ -10,7 +10,8 @@ from cosimcert.repair import repair
 from cosimcert.bench import nrmse
 seeds=[int(x) for x in sys.argv[1].split(",")]
 stats=defaultdict(Counter)
-for fn in S.ALL:
+import os
+for fn in (S.ALL_W2 if os.environ.get("W2") else S.ALL):
     for sd in seeds:
         s=fn(np.random.default_rng(sd)); cs=load_system(s); meta=Meta(cs.units); D=feedthrough_jacobians(cs.units,meta)
         t,ref=Monolithic(s.comps,s.conns).simulate(s.stop_time,np.linspace(0,s.stop_time,241))
