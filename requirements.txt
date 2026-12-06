@@ -1,0 +1,6 @@
+fmpy>=0.3.32
+numpy
+scipy
+sympy
+networkx
+pytest
