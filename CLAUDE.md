@@ -22,12 +22,15 @@ Target reviewer score 9/10. Every number in the paper must come from an artifact
    Check: every OM FMU passes `fmpy.validation.validate_fmu`; note which units OM exported without a
    BaseUnit (`Meta.unit_fallbacks`) — report this in the paper. If OM rejects a non-SI unit string, keep the
    string and record it; do not silently convert.
-2. **LLM study** (needs an API key in `.env` or env vars; never commit keys)
+2. **LLM study — free tiers only (no card, $0)**. Put keys in `.env` (git-ignored), one per provider:
+   `GROQ_API_KEY=...`, `GEMINI_API_KEY=...`, `CEREBRAS_API_KEY=...`, `MISTRAL_API_KEY=...`, `OPENROUTER_API_KEY=...`
    ```powershell
-   $env:LLM_BASE_URL="https://openrouter.ai/api/v1"; $env:LLM_API_KEY="..."; $env:LLM_MODEL="openai/gpt-oss-120b"
-   foreach ($fb in "none","compile","units","full","full+repair") { python -m cosimcert.llm_harness results/llm --feedback $fb --seeds 0,1,2,3,4 --rounds 5 }
+   python -m cosimcert.llm_harness x --provider groq --list-models      # pick and freeze IDs in results/llm/MODELS.md
+   foreach ($fb in "none","full","full+repair") {
+     python -m cosimcert.llm_harness results/llm --provider groq --model openai/gpt-oss-120b --feedback $fb --seeds 0,1,2 --rounds 4 }
    ```
-   Repeat for ≥ 6 models; freeze exact model IDs in `results/llm/MODELS.md` before running.
+   Runs resume automatically and back off on rate limits, so re-run the same command the next day when a daily
+   quota is used up. Target: 6 models from >= 3 providers x 17 systems x 3 seeds x 3 regimes.
 
 ## Conventions
 - Through variables positive INTO components (MSL). Connections are raw-unit `in = gain*out + offset`.

@@ -14,6 +14,7 @@ import math
 import os
 import re
 import time
+import urllib.error
 import urllib.request
 
 import numpy as np
@@ -50,15 +51,51 @@ def build_prompt(system, meta):
             f"coupled result is within 5% of a monolithic reference.\n\n{metadata_table(meta)}")
 
 
-def call_llm(messages, model, base, key, temperature=0.7, seed=None, timeout=300):
+# Free, no-card tiers (all OpenAI-compatible). Keys come from .env / environment, never from the code.
+PROVIDERS = {
+    "groq": ("https://api.groq.com/openai/v1", "GROQ_API_KEY"),
+    "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY"),
+    "cerebras": ("https://api.cerebras.ai/v1", "CEREBRAS_API_KEY"),
+    "mistral": ("https://api.mistral.ai/v1", "MISTRAL_API_KEY"),
+    "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
+}
+
+
+def load_env(path=".env"):
+    if os.path.exists(path):
+        for line in open(path):
+            if "=" in line and not line.strip().startswith("#"):
+                k, v = line.strip().split("=", 1)
+                os.environ.setdefault(k.strip(), v.strip().strip('"'))
+
+
+def call_llm(messages, model, base, key, temperature=0.7, seed=None, timeout=300, retries=8):
+    """Chat completion with exponential back-off on rate limits (HTTP 429/503) -- free tiers are rate-limited."""
     body = {"model": model, "messages": messages, "temperature": temperature}
-    if seed is not None:
+    if seed is not None and "gemini" not in base:
         body["seed"] = seed
-    req = urllib.request.Request(base.rstrip("/") + "/chat/completions", data=json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        out = json.loads(r.read())
-    return out["choices"][0]["message"]["content"], out.get("usage", {})
+    delay = 10.0
+    for attempt in range(retries):
+        req = urllib.request.Request(base.rstrip("/") + "/chat/completions", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                out = json.loads(r.read())
+            return out["choices"][0]["message"]["content"], out.get("usage", {})
+        except urllib.error.HTTPError as e:
+            if e.code in (429, 500, 502, 503) and attempt < retries - 1:
+                ra = e.headers.get("retry-after")
+                time.sleep(float(ra) if ra and ra.replace(".", "").isdigit() else delay)
+                delay = min(delay * 2, 600)
+                continue
+            raise
+
+
+def list_models(provider):
+    base, env = PROVIDERS[provider]
+    req = urllib.request.Request(base.rstrip("/") + "/models", headers={"Authorization": f"Bearer {os.environ[env]}"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return sorted(m["id"] for m in json.loads(r.read())["data"])
 
 
 def parse(text):
@@ -107,9 +144,20 @@ def verify(regime, system, meta, D, cs, conns, H):
 
 def run(out_dir, seeds, rounds, regime, model, base, key, systems=None, temperature=0.7):
     os.makedirs(out_dir, exist_ok=True)
-    log = open(os.path.join(out_dir, f"log_{regime}_{re.sub('[^0-9a-zA-Z]', '_', model)}.jsonl"), "a")
+    path = os.path.join(out_dir, f"log_{regime}_{re.sub('[^0-9a-zA-Z]', '_', model)}.jsonl")
+    done = set()
+    if os.path.exists(path):  # resume: free tiers run out mid-study; skip finished (system, seed)
+        for line in open(path):
+            try:
+                d = json.loads(line)
+                done.add((d["system"], d["seed"]))
+            except Exception:  # noqa
+                pass
+    log = open(path, "a")
     for fn in (systems or S.ALL):
         for sd in seeds:
+            if (fn().name, sd) in done:
+                continue
             system = fn(np.random.default_rng(sd))
             cs = load_system(system)
             meta = Meta(cs.units)
@@ -144,13 +192,27 @@ def run(out_dir, seeds, rounds, regime, model, base, key, systems=None, temperat
 
 
 if __name__ == "__main__":
+    load_env()
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
+    ap.add_argument("--provider", choices=sorted(PROVIDERS), default=None,
+                    help="free provider; key read from its env var (e.g. GROQ_API_KEY in .env)")
+    ap.add_argument("--model", default=None)
+    ap.add_argument("--list-models", action="store_true")
     ap.add_argument("--seeds", default="0,1,2,3,4")
     ap.add_argument("--rounds", type=int, default=5)
     ap.add_argument("--feedback", default="full", choices=["none", "compile", "units", "full", "full+repair"])
     ap.add_argument("--temperature", type=float, default=0.7)
     a = ap.parse_args()
-    run(a.out, [int(x) for x in a.seeds.split(",")], a.rounds, a.feedback, os.environ["LLM_MODEL"],
-        os.environ.get("LLM_BASE_URL", "https://api.openai.com/v1"), os.environ["LLM_API_KEY"],
+    if a.provider:
+        base, env = PROVIDERS[a.provider]
+        key = os.environ[env]
+        if a.list_models:
+            print("\n".join(list_models(a.provider)))
+            raise SystemExit
+        model = a.model
+    else:
+        base, key, model = (os.environ.get("LLM_BASE_URL", "https://api.openai.com/v1"), os.environ["LLM_API_KEY"],
+                            a.model or os.environ["LLM_MODEL"])
+    run(a.out, [int(x) for x in a.seeds.split(",")], a.rounds, a.feedback, model, base, key,
         temperature=a.temperature)
